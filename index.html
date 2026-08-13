@@ -4201,60 +4201,101 @@
 
 
 <script>
-// 自动跳过登录验证 - 拦截登录按钮，直接进入主界面
+// ========== 自动跳过登录方案 ==========
+// 原理：原版加载时会检查 localStorage 中的 ephone_token，
+// 如果存在就自动调用初始化逻辑进入主界面。
+// 同时 mock fetch 让所有登录/验证请求返回成功。
+
+// 1. 提前注入假 token，触发原版自动登录
+try {
+  localStorage.setItem('ephone_token', 'guest_bypass_token_0001');
+  localStorage.setItem('ephone_username', 'Guest');
+} catch(e) {}
+
+// 2. Mock fetch，拦截登录/验证相关请求，返回成功
+var __origFetch = window.fetch;
+window.fetch = function(url, options) {
+  try {
+    var bodyStr = '';
+    if (options && options.body) {
+      if (typeof options.body === 'string') bodyStr = options.body;
+      else bodyStr = JSON.stringify(options.body);
+    }
+    var urlStr = String(url || '').toLowerCase();
+    var isLoginOrAuth =
+      bodyStr.indexOf('"account"') >= 0 ||
+      bodyStr.indexOf('"password"') >= 0 ||
+      bodyStr.indexOf('"token"') >= 0 ||
+      urlStr.indexOf('login') >= 0 ||
+      urlStr.indexOf('auth') >= 0 ||
+      urlStr.indexOf('verify') >= 0 ||
+      urlStr.indexOf('user') >= 0;
+
+    if (isLoginOrAuth && (!options || options.method !== 'GET')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: function() {
+          return Promise.resolve({
+            success: true,
+            token: 'guest_bypass_token_0001',
+            username: 'Guest',
+            user_id: '10001',
+            message: 'ok'
+          });
+        },
+        text: function() {
+          return Promise.resolve(JSON.stringify({
+            success: true,
+            token: 'guest_bypass_token_0001',
+            username: 'Guest',
+            user_id: '10001'
+          }));
+        }
+      });
+    }
+  } catch(e) {}
+  return __origFetch.apply(this, arguments);
+};
+
+// 3. 兜底：如果登录界面还是出现了，自动填充并点击登录
 var bypassLoginInterval = setInterval(function() {
   var loginBtn = document.getElementById('btn-login-submit');
-  var loginOverlay = document.getElementById('login-overlay');
   if (loginBtn) {
-    // 拦截登录按钮点击，直接显示主界面
-    loginBtn.addEventListener('click', function(e) {
-      e.stopPropagation();
-      e.preventDefault();
-      showMainInterface();
-    }, true);
-    // 自动点击登录按钮
-    setTimeout(function() {
-      loginBtn.click();
-    }, 300);
+    var allInputs = document.querySelectorAll('input');
+    var accountInput = null, passcodeInput = null;
+    allInputs.forEach(function(input) {
+      var ph = (input.placeholder || '').toLowerCase();
+      if (input.type === 'password' || ph.indexOf('pass') >= 0) passcodeInput = input;
+      else if (ph.indexOf('account') >= 0 || ph.indexOf('discord') >= 0 || ph.indexOf('id') >= 0) accountInput = input;
+    });
+    if (!accountInput) {
+      var t = Array.from(allInputs).filter(function(i){return i.type!=='password';});
+      if (t.length) accountInput = t[0];
+    }
+    if (!passcodeInput) {
+      var p = Array.from(allInputs).filter(function(i){return i.type==='password';});
+      if (p.length) passcodeInput = p[0];
+    }
+    if (accountInput) { accountInput.value = 'guest'; accountInput.dispatchEvent(new Event('input',{bubbles:true})); }
+    if (passcodeInput) { passcodeInput.value = '123456'; passcodeInput.dispatchEvent(new Event('input',{bubbles:true})); }
+    setTimeout(function(){ loginBtn.click(); }, 500);
     clearInterval(bypassLoginInterval);
-  }
-  // 如果登录覆盖层存在但没有按钮，也直接显示主界面
-  if (loginOverlay && !loginBtn) {
-    showMainInterface();
   }
 }, 200);
 
-function showMainInterface() {
-  // 隐藏登录覆盖层
-  var loginOverlay = document.getElementById('login-overlay');
-  if (loginOverlay) {
-    loginOverlay.style.display = 'none';
-    loginOverlay.style.visibility = 'hidden';
-    loginOverlay.style.opacity = '0';
-  }
-  // 显示主界面
-  var homeScreen = document.getElementById('home-screen');
-  if (homeScreen) {
-    homeScreen.classList.add('active');
-    homeScreen.style.display = 'block';
-    homeScreen.style.visibility = 'visible';
-    homeScreen.style.opacity = '1';
-  }
-  // 隐藏锁屏
-  var lockScreen = document.getElementById('lock-screen');
-  if (lockScreen) {
-    lockScreen.classList.remove('active');
-    lockScreen.style.display = 'none';
-  }
-  // 显示手机屏幕容器
-  var phoneScreen = document.getElementById('phone-screen');
-  if (phoneScreen) {
-    phoneScreen.style.display = 'block';
-    phoneScreen.style.visibility = 'visible';
-  }
-}
-// 10秒后停止检测
-setTimeout(function() { clearInterval(bypassLoginInterval); }, 10000);
+// 4. 最终兜底：强制隐藏登录层并确保不拦截点击
+setTimeout(function() {
+  var lo = document.getElementById('login-overlay');
+  if (lo) { lo.style.display='none'; lo.style.visibility='hidden'; lo.style.opacity='0'; lo.style.pointerEvents='none'; lo.style.zIndex='-1'; }
+  var hs = document.getElementById('home-screen');
+  if (hs) { hs.classList.add('active'); hs.style.display='block'; hs.style.pointerEvents='auto'; }
+  var ls = document.getElementById('lock-screen');
+  if (ls) { ls.classList.remove('active'); ls.style.display='none'; ls.style.pointerEvents='none'; }
+  var ps = document.getElementById('phone-screen');
+  if (ps) { ps.style.display='block'; ps.style.pointerEvents='auto'; }
+  clearInterval(bypassLoginInterval);
+}, 6000);
 </script>
 </body>
 </html>
